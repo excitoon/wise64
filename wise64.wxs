@@ -1,0 +1,63 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<Wix xmlns="http://schemas.microsoft.com/wix/2006/wi">
+  <?if $(var.Arch) = arm ?>
+    <?define InstVer = "500" ?>
+    <?define ProgFilesDir = "ProgramFilesFolder" ?>
+    <?define IsWin64 = "no" ?>
+    <?define ExeGuid = "5B23F2C2-F5D9-4E44-9AAF-A6AD1515CD86" ?>
+  <?elseif $(var.Arch) = arm64 ?>
+    <?define InstVer = "500" ?>
+    <?define ProgFilesDir = "ProgramFiles64Folder" ?>
+    <?define IsWin64 = "yes" ?>
+    <?define ExeGuid = "9B2F18A4-3E7C-41D9-A502-7D14E8C63B90" ?>
+  <?else?>
+    <!-- InstallerVersion="301" is Windows Installer 3.1, used by Windows XP x64. -->
+    <?define InstVer = "301" ?>
+    <?define ProgFilesDir = "ProgramFiles64Folder" ?>
+    <?define IsWin64 = "yes" ?>
+    <?define ExeGuid = "627F6B7E-FC1C-4421-98C5-C3B469D572C6" ?>
+  <?endif?>
+
+  <Product Id="*"
+           Name="Wise64"
+           Language="1033"
+           Version="0.1.0"
+           Manufacturer="Wise64 Project"
+           UpgradeCode="E4A7C912-6B4E-4D8A-9F11-3C82B019D401">
+
+    <Package InstallerVersion="$(var.InstVer)"
+             Compressed="yes"
+             InstallScope="perMachine"
+             Platform="$(var.Arch)" />
+
+    <MajorUpgrade DowngradeErrorMessage="A newer version of [ProductName] is already installed." />
+    <MediaTemplate EmbedCab="yes" />
+
+    <Directory Id="TARGETDIR" Name="SourceDir">
+      <Directory Id="$(var.ProgFilesDir)">
+        <Directory Id="INSTALLDIR" Name="Wise64" />
+      </Directory>
+    </Directory>
+
+    <DirectoryRef Id="INSTALLDIR">
+      <Component Id="MainExecutable" Guid="$(var.ExeGuid)" Win64="$(var.IsWin64)">
+        <File Id="Wise64Exe" Name="wise64.exe" Source="dist\wise64.exe" KeyPath="yes" />
+        <File Id="Wise64Dll" Name="wise64.dll" Source="dist\wise64.dll" />
+
+        <RegistryKey Root="HKLM" Key="SOFTWARE\NtVdmux\Providers\10_wise64">
+          <RegistryValue Type="string"  Name="DisplayName"    Value="Wise64 (Wise Installation System)" />
+          <RegistryValue Type="integer" Name="Version"        Value="1" />
+          <RegistryValue Type="integer" Name="Enabled"        Value="1" />
+          <RegistryValue Type="string"  Name="ProbeDll"      Value="[#Wise64Dll]" />
+          <RegistryValue Type="string"  Name="ProbeExport"   Value="NtvdmuxProbe" />
+          <RegistryValue Type="string"  Name="ExecuteDll"    Value="[#Wise64Dll]" />
+          <RegistryValue Type="string"  Name="ExecuteExport" Value="NtvdmuxRun" />
+        </RegistryKey>
+      </Component>
+    </DirectoryRef>
+
+    <Feature Id="ProductFeature" Title="Wise64" Level="1">
+      <ComponentRef Id="MainExecutable" />
+    </Feature>
+  </Product>
+</Wix>

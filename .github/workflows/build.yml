@@ -1,0 +1,105 @@
+name: Build Wise64
+
+on:
+  push:
+    branches: [master]
+  pull_request:
+    branches: [master]
+  release:
+    types: [published]
+
+jobs:
+  build:
+    name: ${{ matrix.name }}
+    runs-on: windows-2022
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+        - config: x64
+          name: Windows x64
+          arch: x64
+        - config: arm64
+          name: Windows ARM64
+          arch: arm64
+        - config: arm32
+          name: Windows ARM32
+          arch: arm
+
+    steps:
+    - name: Checkout repository
+      uses: actions/checkout@v5
+
+    - name: Build Wise64 executable and provider DLL
+      run: bazelisk build --config=${{ matrix.config }} //:wise64
+
+    - name: Verify PE and package MSI
+      shell: pwsh
+      env:
+        BUILD_CONFIG: ${{ matrix.config }}
+        MSI_ARCH: ${{ matrix.arch }}
+      run: |
+        $binDir = bazelisk info --config=$env:BUILD_CONFIG bazel-bin
+        if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+        $exe = Join-Path $binDir 'wise64.exe'
+        $dll = Join-Path $binDir 'wise64.dll'
+
+        $peMachineByArchitecture = @{ x64 = '8664'; arm64 = 'AA64'; arm32 = '1C4' }
+        $expectedMachine = $peMachineByArchitecture[$env:BUILD_CONFIG]
+
+        $vswhere = Join-Path ${env:ProgramFiles(x86)} 'Microsoft Visual Studio\Installer\vswhere.exe'
+        $dumpbin = & $vswhere -latest -products '*' -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 `
+            -find 'VC\Tools\MSVC\**\bin\Hostx64\x64\dumpbin.exe' | Select-Object -First 1
+        if (!$dumpbin) { throw 'MSVC dumpbin was not found' }
+
+        function Test-WiseImage($image, $expectedExports) {
+            $headers = & $dumpbin /headers $image
+            if ($LASTEXITCODE -ne 0) { throw "Could not read PE headers for $image" }
+            $headers | Write-Output
+            if (!($headers -match "^\s*$expectedMachine\s+machine\b")) {
+                throw "Expected a $env:BUILD_CONFIG PE image at $image"
+            }
+            if ($headers -match 'ARM64X') {
+                throw "Expected a native, single-architecture PE image at $image"
+            }
+
+            $exports = & $dumpbin /exports $image
+            if ($LASTEXITCODE -ne 0) { throw "Could not read PE exports for $image" }
+            foreach ($name in $expectedExports) {
+                if (!($exports -match "\b$name\b")) { throw "Missing export $name in $image" }
+            }
+
+            $imports = & $dumpbin /dependents $image
+            if ($LASTEXITCODE -ne 0) { throw "Could not read PE imports for $image" }
+            if ($imports -match 'api-ms-win-crt-|ucrtbase\.dll|vcruntime.*\.dll|msvcp.*\.dll|msvcrt\.dll') {
+                throw "Unexpected dynamic CRT dependency in $image"
+            }
+        }
+        $providerExports = @('NtvdmuxProbe', 'NtvdmuxRun')
+        Test-WiseImage $exe $providerExports
+        Test-WiseImage $dll $providerExports
+
+        New-Item -ItemType Directory -Path dist | Out-Null
+        Copy-Item $exe, $dll -Destination dist
+        $candle = Join-Path $env:WIX 'bin\candle.exe'
+        $light = Join-Path $env:WIX 'bin\light.exe'
+        & $candle -arch $env:MSI_ARCH "-dArch=$env:MSI_ARCH" wise64.wxs -out wise64.wixobj
+        if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+        & $light wise64.wixobj -out "dist/wise64-0.1.0-$env:BUILD_CONFIG.msi"
+        if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+        Compress-Archive -LiteralPath $exe, $dll -DestinationPath "dist/wise64-$env:BUILD_CONFIG.zip"
+
+    - name: Upload executable and provider DLL ZIP
+      uses: actions/upload-artifact@v7
+      with:
+        path: dist/wise64-${{ matrix.config }}.zip
+        archive: false
+        if-no-files-found: error
+
+    - name: Upload MSI
+      uses: actions/upload-artifact@v7
+      with:
+        path: dist/wise64-0.1.0-${{ matrix.config }}.msi
+        archive: false
+        if-no-files-found: error
